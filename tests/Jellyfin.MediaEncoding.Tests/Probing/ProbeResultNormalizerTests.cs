@@ -290,6 +290,24 @@ namespace Jellyfin.MediaEncoding.Tests.Probing
             Assert.Equal(3, res.MediaStreams.Count);
         }
 
+        [Theory]
+        [InlineData("19001/317", "175876", "02:02:13.976000000", false, 23.976f)] // soft telecine
+        [InlineData("19001/317", "202560", "00:56:19.376000000", true, 59.94f)] // 1080i, counted in fields
+        [InlineData("30000/1001", "169380", "01:34:11.646000000", true, 29.97f)] // 1080i
+        [InlineData("19001/317", null, null, true, 59.94f)] // no statistics tags
+        public void GetMediaInfo_SoftTelecine_DetectedFromFrameCount(string rate, string? frames, string? duration, bool interlaced, float averageRate)
+        {
+            var tags = frames is null ? "{}" : $$"""{"NUMBER_OF_FRAMES":"{{frames}}","DURATION":"{{duration}}"}""";
+            var json = $$"""{"streams":[{"index":0,"codec_name":"h264","codec_type":"video","width":1920,"height":1080,"field_order":"tt","r_frame_rate":"{{rate}}","avg_frame_rate":"{{rate}}","tags":{{tags}} }],"format":{"format_name":"matroska,webm"} }""";
+
+            var probe = JsonSerializer.Deserialize<InternalMediaInfoResult>(json, _jsonOptions);
+            var video = _probeResultNormalizer.GetMediaInfo(probe, VideoType.VideoFile, false, "test.mkv", MediaProtocol.File).VideoStream;
+
+            Assert.Equal(interlaced, video.IsInterlaced);
+            Assert.Equal(averageRate, video.AverageFrameRate!.Value, 0.01f);
+            Assert.True(video.RealFrameRate > 29f);
+        }
+
         [Fact]
         public void GetMediaInfo_ProgressiveVideoNoFieldOrder_Success()
         {

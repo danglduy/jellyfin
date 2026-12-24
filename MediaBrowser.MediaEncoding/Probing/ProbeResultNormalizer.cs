@@ -810,6 +810,14 @@ namespace MediaBrowser.MediaEncoding.Probing
                 stream.IsInterlaced = !string.IsNullOrWhiteSpace(streamInfo.FieldOrder)
                     && !string.Equals(streamInfo.FieldOrder, "progressive", StringComparison.OrdinalIgnoreCase);
 
+                if (IsSoftTelecine(stream, streamInfo))
+                {
+                    // The coded frames are progressive film frames; only the display flags are interlaced.
+                    // RealFrameRate keeps the flagged rate so the encoder knows it has to undo the pulldown.
+                    stream.IsInterlaced = false;
+                    stream.AverageFrameRate = 24000f / 1001f;
+                }
+
                 if (isAudio
                     || string.Equals(stream.Codec, "bmp", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(stream.Codec, "gif", StringComparison.OrdinalIgnoreCase)
@@ -1297,6 +1305,22 @@ namespace MediaBrowser.MediaEncoding.Probing
             }
 
             return null;
+        }
+
+        private static bool IsSoftTelecine(MediaStream stream, MediaStreamInfo streamInfo)
+        {
+            if (!stream.IsInterlaced || stream.RealFrameRate is not (> 29f and < 61f) || streamInfo.Tags is null)
+            {
+                return false;
+            }
+
+            var numberOfFrames = GetDictionaryValue(streamInfo.Tags, "NUMBER_OF_FRAMES-eng")
+                                ?? GetDictionaryValue(streamInfo.Tags, "NUMBER_OF_FRAMES");
+            var duration = GetRuntimeSecondsFromTags(streamInfo);
+
+            return long.TryParse(numberOfFrames, NumberStyles.Integer, CultureInfo.InvariantCulture, out var frames)
+                && duration >= 60
+                && frames / duration.Value is > 23.9 and < 24.05;
         }
 
         private static long? GetNumberOfBytesFromTags(MediaStreamInfo streamInfo)

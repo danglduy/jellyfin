@@ -2004,6 +2004,14 @@ namespace MediaBrowser.Controller.MediaEncoding
                 setPtsParam);
         }
 
+        /// <summary>
+        /// Checks for 23.976 fps film whose container or stream flags signal a 29.97/59.94 fps pulldown.
+        /// </summary>
+        /// <param name="videoStream">The video stream.</param>
+        /// <returns><c>true</c> if the pulldown has to be undone when encoding.</returns>
+        public static bool IsSoftTelecine(MediaStream videoStream)
+            => videoStream is { IsInterlaced: false, AverageFrameRate: > 23.97f and < 23.98f, RealFrameRate: > 29f and < 61f };
+
         public double? GetFramerateParam(EncodingJobInfo state)
         {
             var request = state.BaseRequest;
@@ -2025,6 +2033,11 @@ namespace MediaBrowser.Controller.MediaEncoding
                 }
             }
 
+            if (IsSoftTelecine(state.VideoStream))
+            {
+                return 24000d / 1001d;
+            }
+
             return null;
         }
 
@@ -2043,7 +2056,9 @@ namespace MediaBrowser.Controller.MediaEncoding
                 " -force_key_frames:0 \"expr:gte(t,n_forced*{0})\"",
                 segmentLength);
 
-            var framerate = state.VideoStream?.RealFrameRate;
+            var framerate = IsSoftTelecine(state.VideoStream)
+                ? state.VideoStream.AverageFrameRate
+                : state.VideoStream?.RealFrameRate;
             if (framerate.HasValue)
             {
                 // This is to make sure keyframe interval is limited to our segment,

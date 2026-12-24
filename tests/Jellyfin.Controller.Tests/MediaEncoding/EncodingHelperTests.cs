@@ -21,6 +21,29 @@ namespace Jellyfin.Controller.Tests.MediaEncoding;
 
 public class EncodingHelperTests
 {
+    [Theory]
+    [InlineData(false, 23.976f, 59.94f, null, 23.976, 72)] // soft telecine
+    [InlineData(false, 23.976f, 59.94f, 23.976f, 23.976, 72)] // soft telecine, client limit
+    [InlineData(false, 23.976f, 23.976f, null, null, 72)] // normal film
+    [InlineData(true, 29.97f, 29.97f, null, null, 90)] // 1080i
+    [InlineData(true, 59.94f, 59.94f, null, null, 180)] // 1080i, field rate
+    public void SoftTelecine_IsEncodedAtFilmRate(bool interlaced, float average, float real, float? maxRate, double? expectedRate, int expectedGop)
+    {
+        var state = BuildState(subtitle: null, deliveryMethod: null);
+        state.VideoStream = new MediaStream { Type = MediaStreamType.Video, Codec = "h264", IsInterlaced = interlaced, AverageFrameRate = average, RealFrameRate = real };
+        state.BaseRequest.MaxFramerate = maxRate;
+        var helper = CreateHelper();
+
+        var rate = helper.GetFramerateParam(state);
+        Assert.Equal(expectedRate.HasValue, rate.HasValue);
+        if (expectedRate.HasValue)
+        {
+            Assert.Equal(expectedRate.Value, rate!.Value, 0.001);
+        }
+
+        Assert.Contains($"-g:v:0 {expectedGop} ", helper.GetHlsVideoKeyFrameArguments(state, "hevc_nvenc", 3, false, 0), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void GetMapArgs_NoSubtitle_ExcludesAllSubs()
     {
