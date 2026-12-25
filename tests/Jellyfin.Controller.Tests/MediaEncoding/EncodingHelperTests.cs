@@ -25,6 +25,7 @@ public class EncodingHelperTests
     [InlineData(false, 23.976f, 59.94f, null, 23.976, 72)] // soft telecine
     [InlineData(false, 23.976f, 59.94f, 23.976f, 23.976, 72)] // soft telecine, client limit
     [InlineData(false, 23.976f, 23.976f, null, null, 72)] // normal film
+    [InlineData(false, 25f, 25f, null, null, 75)] // 25p, PsF with a progressive marker
     [InlineData(true, 29.97f, 29.97f, null, null, 90)] // 1080i
     [InlineData(true, 59.94f, 59.94f, null, null, 180)] // 1080i, field rate
     public void SoftTelecine_IsEncodedAtFilmRate(bool interlaced, float average, float real, float? maxRate, double? expectedRate, int expectedGop)

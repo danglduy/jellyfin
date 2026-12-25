@@ -308,6 +308,37 @@ namespace Jellyfin.MediaEncoding.Tests.Probing
             Assert.True(video.RealFrameRate > 29f);
         }
 
+        [Theory]
+        [InlineData("Show/Season 1", "25/1", "67701", "00:45:08.040000000", MediaProtocol.File, false, 25f)] // same folder
+        [InlineData("Show", "25/1", "67701", "00:45:08.040000000", MediaProtocol.File, false, 25f)] // folder above
+        [InlineData("", "25/1", "67701", "00:45:08.040000000", MediaProtocol.File, true, 25f)] // too far up
+        [InlineData(null, "25/1", "67701", "00:45:08.040000000", MediaProtocol.File, true, 25f)] // no marker
+        [InlineData("Show", "25/1", "67701", "00:45:08.040000000", MediaProtocol.Http, true, 25f)] // not a local file
+        [InlineData("Show", "19001/317", "175876", "02:02:13.976000000", MediaProtocol.File, false, 23.976f)] // soft telecine keeps its pulldown
+        public void GetMediaInfo_ProgressiveMarker_IsNotInterlaced(string? markerFolder, string rate, string frames, string duration, MediaProtocol protocol, bool interlaced, float averageRate)
+        {
+            var root = Directory.CreateTempSubdirectory("jellyfin-marker").FullName;
+            try
+            {
+                var season = Directory.CreateDirectory(Path.Combine(root, "Show", "Season 1")).FullName;
+                if (markerFolder is not null)
+                {
+                    File.WriteAllBytes(Path.Combine(root, markerFolder, ".progressive"), []);
+                }
+
+                var json = $$"""{"streams":[{"index":0,"codec_name":"h264","codec_type":"video","width":1920,"height":1080,"field_order":"tt","r_frame_rate":"{{rate}}","avg_frame_rate":"{{rate}}","tags":{"NUMBER_OF_FRAMES":"{{frames}}","DURATION":"{{duration}}"} }],"format":{"format_name":"matroska,webm"} }""";
+                var probe = JsonSerializer.Deserialize<InternalMediaInfoResult>(json, _jsonOptions);
+                var video = _probeResultNormalizer.GetMediaInfo(probe, VideoType.VideoFile, false, Path.Combine(season, "S01E01.mkv"), protocol).VideoStream;
+
+                Assert.Equal(interlaced, video.IsInterlaced);
+                Assert.Equal(averageRate, video.AverageFrameRate!.Value, 0.01f);
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
         [Fact]
         public void GetMediaInfo_ProgressiveVideoNoFieldOrder_Success()
         {
