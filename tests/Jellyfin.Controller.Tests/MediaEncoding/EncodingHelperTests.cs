@@ -25,7 +25,7 @@ public class EncodingHelperTests
     [InlineData(false, 23.976f, 59.94f, null, 23.976, 72)] // soft telecine
     [InlineData(false, 23.976f, 59.94f, 23.976f, 23.976, 72)] // soft telecine, client limit
     [InlineData(false, 23.976f, 23.976f, null, null, 72)] // normal film
-    [InlineData(false, 25f, 25f, null, null, 75)] // 25p, PsF with a progressive marker
+    [InlineData(false, 25f, 25f, null, null, 75)] // 25p, PsF detected as progressive
     [InlineData(true, 29.97f, 29.97f, null, null, 90)] // 1080i
     [InlineData(true, 59.94f, 59.94f, null, null, 180)] // 1080i, field rate
     public void SoftTelecine_IsEncodedAtFilmRate(bool interlaced, float average, float real, float? maxRate, double? expectedRate, int expectedGop)
@@ -43,6 +43,18 @@ public class EncodingHelperTests
         }
 
         Assert.Contains($"-g:v:0 {expectedGop} ", helper.GetHlsVideoKeyFrameArguments(state, "hevc_nvenc", 3, false, 0), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, false, "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:field_mode=prog")]
+    [InlineData(false, true, "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:field_mode=prog")]
+    [InlineData(true, false, "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709")] // left to the deinterlacer
+    public void GetOverwriteColorPropertiesParam_ProgressiveVideo_ClearsInterlacedMark(bool interlaced, bool tonemap, string expected)
+    {
+        var state = BuildState(subtitle: null, deliveryMethod: null);
+        state.VideoStream = new MediaStream { Type = MediaStreamType.Video, Codec = "h264", IsInterlaced = interlaced };
+
+        Assert.Equal(expected, CreateHelper().GetOverwriteColorPropertiesParam(state, tonemap));
     }
 
     [Fact]

@@ -6433,12 +6433,13 @@ namespace MediaBrowser.Controller.MediaEncoding
 
         public string GetOverwriteColorPropertiesParam(EncodingJobInfo state, bool isTonemapAvailable)
         {
-            if (isTonemapAvailable)
-            {
-                return GetInputHdrParam(state.VideoStream?.ColorTransfer);
-            }
+            var param = isTonemapAvailable
+                ? GetInputHdrParam(state.VideoStream?.ColorTransfer)
+                : GetOutputSdrParam(null);
 
-            return GetOutputSdrParam(null);
+            // The frames of progressive video can still be marked as interlaced (PsF, soft telecine). Nothing
+            // deinterlaces them, so without this the encoder would pass that mark on to the client.
+            return state.VideoStream is { IsInterlaced: false } ? param + ":field_mode=prog" : param;
         }
 
         public string GetInputHdrParam(string colorTransfer)
