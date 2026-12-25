@@ -52,6 +52,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
         /// </summary>
         internal const int DefaultHdrImageExtractionTimeout = 20000;
 
+        /// <summary>
+        /// The timeout for each sample of a video that is checked for interlacing, in milliseconds.
+        /// </summary>
+        private const int FieldSampleTimeout = 30000;
+
         private readonly ILogger<MediaEncoder> _logger;
         private readonly IServerConfigurationManager _configurationManager;
         private readonly IFileSystem _fileSystem;
@@ -415,20 +420,126 @@ namespace MediaBrowser.MediaEncoding.Encoder
         }
 
         /// <inheritdoc />
-        public Task<MediaInfo> GetMediaInfo(MediaInfoRequest request, CancellationToken cancellationToken)
+        public async Task<MediaInfo> GetMediaInfo(MediaInfoRequest request, CancellationToken cancellationToken)
         {
             var extractChapters = request.ExtractChapters;
             var extraArgs = GetExtraArguments(request);
 
-            return GetMediaInfoInternal(
-                GetInputArgument(request.MediaSource.Path, request.MediaSource),
+            var inputPath = GetInputArgument(request.MediaSource.Path, request.MediaSource);
+
+            var mediaInfo = await GetMediaInfoInternal(
+                inputPath,
                 request.MediaSource.Path,
                 request.MediaSource.Protocol,
                 extractChapters,
                 extraArgs,
                 request.MediaType == DlnaProfileType.Audio,
                 request.MediaSource.VideoType,
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
+
+            // Chapters are only extracted when the library is scanned, so this never delays playback.
+            if (extractChapters
+                && request.MediaType == DlnaProfileType.Video
+                && request.MediaSource.Protocol == MediaProtocol.File
+                && (request.MediaSource.VideoType is null or VideoType.VideoFile))
+            {
+                await CorrectInterlacedFlag(mediaInfo, inputPath, request.MediaSource.Path, extraArgs, cancellationToken).ConfigureAwait(false);
+            }
+
+            return mediaInfo;
+        }
+
+        /// <summary>
+        /// Clears the interlaced flag of video whose picture turns out to be progressive (PsF).
+        /// </summary>
+        private async Task CorrectInterlacedFlag(MediaInfo mediaInfo, string inputPath, string path, string extraArgs, CancellationToken cancellationToken)
+        {
+            var stream = mediaInfo.VideoStream;
+            if (stream is not { IsInterlaced: true } || string.IsNullOrEmpty(_ffmpegPath))
+            {
+                return;
+            }
+
+            var positions = FieldSampler.GetSamplePositions(TimeSpan.FromTicks(mediaInfo.RunTimeTicks ?? 0));
+            if (positions.Count == 0)
+            {
+                return;
+            }
+
+            var total = default(FieldSampler.FieldCounts);
+            foreach (var position in positions)
+            {
+                var counts = await SampleFields(inputPath, extraArgs, stream.Index, position, cancellationToken).ConfigureAwait(false);
+                if (counts is null)
+                {
+                    _logger.LogWarning("Unable to check whether {Path} is really interlaced, keeping its interlaced flag", path);
+                    return;
+                }
+
+                total += counts.Value;
+            }
+
+            var isProgressive = FieldSampler.IsProgressive(total);
+            stream.IsInterlaced = !isProgressive;
+
+            _logger.LogInformation(
+                "{Path} is flagged as interlaced, treating it as {Result} (sampled frames: {Progressive} progressive, {Interlaced} interlaced, {Undetermined} undetermined)",
+                path,
+                isProgressive ? "progressive" : "interlaced",
+                total.Progressive,
+                total.Interlaced,
+                total.Undetermined);
+        }
+
+        private async Task<FieldSampler.FieldCounts?> SampleFields(string inputPath, string extraArgs, int streamIndex, TimeSpan position, CancellationToken cancellationToken)
+        {
+            var args = string.Format(
+                CultureInfo.InvariantCulture,
+                "-nostdin -hide_banner -nostats -v info {0} -ss {1} -i {2} -map 0:{3} -threads {4} -an -sn -dn -frames:v {5} -vf idet -f null -",
+                extraArgs,
+                GetTimeParameter(position),
+                inputPath,
+                streamIndex,
+                _threads,
+                FieldSampler.FramesPerSample);
+
+            var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    StandardErrorEncoding = Encoding.UTF8,
+                    RedirectStandardError = true,
+                    FileName = _ffmpegPath,
+                    Arguments = args,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    ErrorDialog = false,
+                },
+                EnableRaisingEvents = true
+            };
+
+            _logger.LogDebug("Starting {ProcessFileName} with args {ProcessArgs}", _ffmpegPath, args);
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(FieldSampleTimeout);
+
+            using var processWrapper = new ProcessWrapper(process, this);
+            StartProcess(processWrapper);
+            try
+            {
+                var output = await process.StandardError.ReadToEndAsync(timeout.Token).ConfigureAwait(false);
+                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+
+                return processWrapper.ExitCode == 0 ? FieldSampler.ParseIdetOutput(output) : null;
+            }
+            catch (OperationCanceledException)
+            {
+                StopProcess(processWrapper, 0);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                return null;
+            }
         }
 
         internal string GetExtraArguments(MediaInfoRequest request)

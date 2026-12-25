@@ -30,8 +30,6 @@ namespace MediaBrowser.MediaEncoding.Probing
 
         private const string ArtistReplaceValue = " | ";
 
-        private const string ProgressiveMarkerFileName = ".progressive";
-
         private static readonly char[] _basicDelimiters = ['/', ';'];
         private static readonly char[] _nameDelimiters = [.. _basicDelimiters, '|', '\\'];
         private static readonly char[] _genreDelimiters = [.. _basicDelimiters, ','];
@@ -117,14 +115,6 @@ namespace MediaBrowser.MediaEncoding.Probing
                 // Drop subtitle streams if we don't know the codec because it will just cause failures if we don't know how to handle them
                 .Where(i => i.Type != MediaStreamType.Subtitle || !string.IsNullOrWhiteSpace(i.Codec))
                 .ToList();
-
-            if (!isAudio && protocol == MediaProtocol.File && HasProgressiveMarker(path))
-            {
-                foreach (var stream in info.MediaStreams.Where(i => i.Type == MediaStreamType.Video))
-                {
-                    stream.IsInterlaced = false;
-                }
-            }
 
             info.MediaAttachments = internalStreams.Select(GetMediaAttachment)
                 .Where(i => i is not null)
@@ -1315,25 +1305,6 @@ namespace MediaBrowser.MediaEncoding.Probing
             }
 
             return null;
-        }
-
-        /// <summary>
-        /// Checks for a marker file in the folder of the video or the folder above it (series with season folders).
-        /// It marks progressive video that is stored as interlaced (PsF), which can't be told apart by its metadata.
-        /// </summary>
-        /// <param name="path">The path of the video.</param>
-        /// <returns><c>true</c> if the video is marked as progressive.</returns>
-        private static bool HasProgressiveMarker(string path)
-        {
-            var folder = Path.GetDirectoryName(path);
-            if (string.IsNullOrEmpty(folder))
-            {
-                return false;
-            }
-
-            var parent = Path.GetDirectoryName(folder);
-            return File.Exists(Path.Combine(folder, ProgressiveMarkerFileName))
-                || (!string.IsNullOrEmpty(parent) && File.Exists(Path.Combine(parent, ProgressiveMarkerFileName)));
         }
 
         private static bool IsSoftTelecine(MediaStream stream, MediaStreamInfo streamInfo)
